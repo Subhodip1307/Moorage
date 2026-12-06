@@ -9,6 +9,7 @@ use std::sync::Arc;
 pub struct Manifest {
     pub config: String,
     pub layer_sources: HashMap<String, LayerSource>,
+    pub layers: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -23,18 +24,12 @@ pub struct ApiData {
     pub image_name: Arc<String>,
     pub digest: String,
     pub file_path: Arc<PathBuf>, //actually the folder path
-    pub config_layer: LayerSource,
-    pub all_layers: Vec<LayerSource>,
-    pub tag: Arc<String>,
 }
 impl ApiData {
     pub fn get_path(&self) -> PathBuf {
         let hash = self.digest.split(":").collect::<Vec<&str>>()[1];
         // println!("the previos");
         self.file_path.join(format!("blobs/sha256/{}", hash))
-    }
-    pub fn get_tag(&self) -> &str {
-        &self.tag
     }
 }
 
@@ -64,20 +59,4 @@ pub struct DockerManifest {
     pub config: String,
     pub repo_tags: Vec<String>,
     pub layers: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct Diffids {
-    diff_ids: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct ConfigJson {
-    // read and parse the downloaded config json
-    rootfs: Diffids,
-}
-impl ConfigJson {
-    pub fn get_ids(&self) -> &Vec<String> {
-        &self.rootfs.diff_ids
-    }
 }

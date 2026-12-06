@@ -1,13 +1,19 @@
-from django.shortcuts import render
 from rest_framework import status
 from rest_framework.response import Response
-from django.http import HttpResponse
 from repo import models
-import os,re,hashlib
+import os,re,hashlib,json
 from django.db import transaction
 from django.conf import settings
 from urllib.parse import unquote
 from accounts.common import BaseCliView
+
+
+class CheckRepo(BaseCliView):
+    def get(self,request,repository):
+        repo = models.Repository.objects.filter(name=repository,created_by=request.user).exists()
+        if not repo:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        return Response(status=status.HTTP_200_OK)
 
 
 class Check_Blob(BaseCliView):
@@ -16,15 +22,18 @@ class Check_Blob(BaseCliView):
     """
     def get(self,request,repository,digest):
         blob = models.Blob.objects.filter(digest=digest).first()
-        if not blob:
+        if (not blob) or ( not models.RepositoryBlob.objects.filter(blob=blob,repository__created_by=request.user).exists()):
+            return Response(status=status.HTTP_404_NOT_FOUND)        
+        repo = models.Repository.objects.filter(name=unquote(repository), created_by=request.user).first()
+        if not repo:
             return Response(status=status.HTTP_404_NOT_FOUND)
-
+        
+        models.RepositoryBlob.objects.get_or_create(blob=blob,repository=repo)
         return Response(
             status=status.HTTP_200_OK,
             headers={
-                "Docker-Content-Digest": blob.digest,
+                "Content-Digest": blob.digest,
                 "Content-Length": str(blob.size),
-                "Docker-Distribution-API-Version": "registry/2.0",
             }
         )
 
@@ -33,7 +42,7 @@ class BlobUploadViewSet(BaseCliView):
     def post(self, request, repository=None):
         repository=unquote(repository)
         # print("========== DOCKER UPLOAD REQUEST ==========")
-        repo=models.Repository.objects.filter(name=repository).first()
+        repo=models.Repository.objects.filter(name=repository,created_by=request.user).first()
         if not repo:
             return Response({"error": "Repository not found"},status=status.HTTP_404_NOT_FOUND)
         session = models.UploadSession.objects.create(repo=repo,offset=0,status="pending")
@@ -42,18 +51,19 @@ class BlobUploadViewSet(BaseCliView):
         status=status.HTTP_202_ACCEPTED,
         headers={
             "Location": f"push/{repository}/blobs/uploads/{session.id}",
-            "Docker-Upload-UUID": str(session.id),
+            "Upload-UUID": str(session.id),
             "Range": "0-0",
-            "Docker-Distribution-API-Version": "registry/2.0",
         }
     )
 
     def patch(self, request, repository=None, upload_uuid=None):
         print("\n========== PATCH UPLOAD ==========")
+        repository=unquote(repository)
+        upload_uuid=unquote(upload_uuid)
 
         session = models.UploadSession.objects.filter(
             id=upload_uuid,
-            repo__name=repository
+            repo__name=repository,repo__created_by=request.user
         ).first()
 
         if not session:
@@ -71,7 +81,7 @@ class BlobUploadViewSet(BaseCliView):
         temp_path = session.get_temp_path()
         os.makedirs(os.path.dirname(temp_path), exist_ok=True)
 
-        received_bytes = 0
+        # received_bytes = 0
         raw_request = request._request
 
         with open(temp_path, "ab") as temp_file:
@@ -82,22 +92,17 @@ class BlobUploadViewSet(BaseCliView):
                     break
 
                 temp_file.write(chunk)
-                received_bytes += len(chunk)
+                # received_bytes += len(chunk)
 
         session.offset = os.path.getsize(temp_path)
         session.save(update_fields=["offset", "updated_at"])
-
-        print("Received bytes:", received_bytes)
-        print("Total file size:", session.offset)
-
         return Response(
             {"message": "Chunk received"},
             status=status.HTTP_202_ACCEPTED,
             headers={
                 "Location": f"push/{repository}/blobs/uploads/{upload_uuid}",
-                "Docker-Upload-UUID": str(upload_uuid),
+                "Upload-UUID": str(upload_uuid),
                 "Range": f"0-{session.offset - 1}" if session.offset else "0-0",
-                "Docker-Distribution-API-Version": "registry/2.0",
             }
         )
 
@@ -109,7 +114,7 @@ class BlobUploadViewSet(BaseCliView):
         # 1. Find upload session
         session = models.UploadSession.objects.filter(
             id=upload_uuid,
-            repo__name=repository
+            repo__name=repository,repo__created_by=request.user
         ).first()
 
         if not session:
@@ -146,23 +151,28 @@ class BlobUploadViewSet(BaseCliView):
                 file_size += len(chunk)
 
         calculated_digest = f"sha256:{sha256.hexdigest()}"
-
-        print("Expected digest:", expected_digest)
-        print("Calculated digest:", calculated_digest)
-        print("File size:", file_size)
-
         # 5. Verify digest
         if calculated_digest != expected_digest:
             return Response(
                 {
-                    "error": "Digest mismatch",
+                    "error": f"Digest mismatch, expected digest {expected_digest}, calculated digest {calculated_digest}",
                     "expected": expected_digest,
                     "calculated": calculated_digest,
                 },
                 status=status.HTTP_400_BAD_REQUEST
             )
-
-        # 6. Move to permanent blob storage
+        # 6. checking if the blob exist or not if yes then grant access to the user
+        blob = models.Blob.objects.filter(digest=calculated_digest).first()
+        if blob:
+            os.remove(session.get_temp_path())    
+            models.RepositoryBlob.objects.get_or_create(blob=blob,repository=session.repo)
+            session.status = "completed"
+            session.save(update_fields=["status", "updated_at"])
+            return Response(
+                        status=status.HTTP_201_CREATED,
+                        headers={"Content-Digest": expected_digest}
+                    )
+        # 7. Move to permanent blob storage
         digest_hex = sha256.hexdigest()
 
         blob_dir = os.path.join(
@@ -177,106 +187,97 @@ class BlobUploadViewSet(BaseCliView):
 
         storage_path = os.path.join(blob_dir, digest_hex)
 
-        # 7. Register blob and complete session
-        try:
-            with transaction.atomic():
+        # 8. Register blob and complete session
+        with transaction.atomic():
+            # Atomic rename when source and destination
+            # are on the same filesystem.
+            os.replace(session.get_temp_path(), storage_path)
 
-                existing_blob = models.Blob.objects.filter(
-                    digest=expected_digest
-                ).first()
+            blob, _ = models.Blob.objects.get_or_create(
+                digest=expected_digest,
+                defaults={"size": file_size, "storage_path": storage_path},
+            )
+            models.RepositoryBlob.objects.get_or_create(blob=blob, repository=session.repo)
+            session.status = "completed"
+            session.save(update_fields=["status", "updated_at"])
 
-                if existing_blob:
-                    # Blob already exists: deduplication
-                    os.remove(session.get_temp_path())
-                    storage_path = existing_blob.storage_path
-
-                else:
-                    # Atomic rename when source and destination
-                    # are on the same filesystem.
-                    os.replace(session.get_temp_path(), storage_path)
-
-                    models.Blob.objects.create(
-                        digest=expected_digest,
-                        size=file_size,
-                        storage_path=storage_path,
-                    )
-
-                session.status = "completed"
-                session.save(update_fields=["status", "updated_at"])
-
-        except Exception:
-            raise
-
-        print("Blob stored:", storage_path)
-
-        # 8. Return success
+        # 9. Return success
         return Response(
             status=status.HTTP_201_CREATED,
             headers={
                 "Location": f"push/{repository}/blobs/{expected_digest}",
-                "Docker-Content-Digest": expected_digest,
-                "Docker-Distribution-API-Version": "registry/2.0",
-            }
+                "Content-Digest": expected_digest}
         )
-
 
 
 class ManifestUploadViewSet(BaseCliView):
 
     def put(self, request, repository=None, reference=None):
-        # Find repository
-        print("the repo is ",repository)
-        print(models.Repository.objects.all().values("name"))
-        repo = models.Repository.objects.filter(name=repository).first()
+        repository = unquote(repository)
+        reference = unquote(reference)
 
+        # 1. repo must belong to this user
+        repo = models.Repository.objects.filter(name=repository, created_by=request.user).first()
         if not repo:
-            return Response(
-                {"error": "Repository not found"},
-                status=status.HTTP_404_NOT_FOUND
-            )
+            return Response({"error": "Repository not found"}, status=status.HTTP_404_NOT_FOUND)
 
-        # Read exact manifest bytes
+        # 2. read + parse
         content = request.body
-
         if not content:
-            return Response(
-                {"error": "Empty manifest"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({"error": "Empty manifest"}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            data = json.loads(content)
+        except ValueError:
+            return Response({"error": "Invalid manifest JSON"}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Calculate digest from original bytes
+        # 3. no multi-arch for now
+        if "manifests" in data:
+            return Response({"error": "Multi-arch images are not supported yet"}, status=status.HTTP_400_BAD_REQUEST)
+
+        # 4. digest + reference check
         digest = "sha256:" + hashlib.sha256(content).hexdigest()
+        if reference.startswith("sha256:"):
+            if reference != digest:
+                return Response({"error": "Digest mismatch"}, status=status.HTTP_400_BAD_REQUEST)
+        elif not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", reference):
+            return Response({"error": "Invalid tag name"}, status=status.HTTP_400_BAD_REQUEST)
 
-        media_type = request.content_type or (
-            "application/vnd.oci.image.manifest.v1+json"
+        # 5. every blob (config + layers) must be linked to THIS repo
+        config_digest = data.get("config", {}).get("digest")
+        if not config_digest:
+            return Response({"error": "Manifest has no config"}, status=status.HTTP_400_BAD_REQUEST)
+
+        blob_digests = set([config_digest] + [layer.get("digest") for layer in data.get("layers", [])])
+        linked = set(
+            models.RepositoryBlob.objects.filter(repository=repo, blob_id__in=blob_digests)
+            .values_list("blob_id", flat=True)
         )
+        missing = blob_digests - linked
+        if missing:
+            return Response({"error": "BLOB_UNKNOWN", "missing": list(missing)}, status=status.HTTP_400_BAD_REQUEST)
 
+        media_type = data.get("mediaType") or request.content_type or "application/vnd.oci.image.manifest.v1+json"
+
+        # 6. save everything together
         with transaction.atomic():
             manifest, _ = models.Manifest.objects.get_or_create(
                 digest=digest,
-                defaults={
-                    "media_type": media_type,
-                    "content": content,
-                }
+                defaults={"media_type": media_type, "content": content},
             )
+            models.RepositoryManifest.objects.get_or_create(repository=repo, manifest=manifest)
 
-            models.RepositoryManifest.objects.get_or_create(
-                repository=repo,
-                manifest=manifest,
-            )
+            for blob_digest in blob_digests:
+                models.ManifestBlob.objects.get_or_create(manifest=manifest, blob_id=blob_digest)
 
-            # Update existing tag or create a new one
             if not reference.startswith("sha256:"):
                 models.Tag.objects.update_or_create(
-                    repository=repo,
-                    name=reference,
-                    defaults={"manifest": manifest},
+                    repository=repo, name=reference, defaults={"manifest": manifest}
                 )
+
+            repo.save(update_fields=["updated_at"])
 
         return Response(
             status=status.HTTP_201_CREATED,
             headers={
-                "Docker-Content-Digest": digest,
-                "Location": f"push/{repository}/manifests/{reference}",
-            }
+                "Content-Digest": digest}
         )
