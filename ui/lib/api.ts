@@ -83,6 +83,7 @@ export interface TagItem {
 export interface AccessTokenData {
   id?: string; // UUID, needed for update/delete
   token?: string; // only present in the create response
+  username?: string;
   name: string;
   description?: string;
   created_at?: string | null;
@@ -91,10 +92,29 @@ export interface AccessTokenData {
   is_active: boolean;
 }
 
+export interface ManagedUser {
+  id?: string;
+  user_id?: string;
+  username: string;
+  name?: string;
+  full_name?: string;
+  email?: string | null;
+  is_admin?: boolean;
+  password?: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
 interface ApiResponse<T> {
   RES: boolean;
   msg?: string;
   data?: T;
+  status?: number;
+  count?: number;
+  total_pages?: number;
+  current_page?: number;
+  next_page?: number | string | null;
+  previous_page?: number | string | null;
 }
 
 // Token storage helpers
@@ -103,7 +123,10 @@ export function getAuthToken(): string | null {
   return localStorage.getItem("auth_token");
 }
 
+let isRedirectingToLogin = false;
+
 export function setAuthToken(token: string): void {
+  isRedirectingToLogin = false;
   if (typeof window === "undefined") return;
   localStorage.setItem("auth_token", token);
   // Also store in document.cookie for SSR / route handlers
@@ -118,6 +141,18 @@ export function removeAuthToken(): void {
   document.cookie = "username=; path=/; max-age=0";
 }
 
+export function handleUnauthorized(): void {
+  removeAuthToken();
+  if (
+    typeof window !== "undefined" &&
+    !isRedirectingToLogin &&
+    window.location.pathname !== "/login"
+  ) {
+    isRedirectingToLogin = true;
+    window.location.replace("/login");
+  }
+}
+
 // Core fetch helper with Authorization: Token <token>
 export async function apiFetch<T>(
   endpoint: string,
@@ -125,9 +160,11 @@ export async function apiFetch<T>(
 ): Promise<ApiResponse<T>> {
   const token = getAuthToken();
   const url = `${API_BASE_URL}${endpoint}`;
+  const isFormData =
+    typeof FormData !== "undefined" && options.body instanceof FormData;
 
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(isFormData ? {} : { "Content-Type": "application/json" }),
     ...(options.headers as Record<string, string>),
   };
 
@@ -146,9 +183,24 @@ export async function apiFetch<T>(
     data: null as unknown as T,
   }));
 
+  if (response.status === 401) {
+    handleUnauthorized();
+    return {
+      RES: false,
+      status: 401,
+      msg:
+        json.msg ||
+        json.detail ||
+        json.message ||
+        "Session expired or unauthorized. Please log in again.",
+      data: (json.data ?? null) as T,
+    };
+  }
+
   if (!response.ok && json.RES === undefined) {
     return {
       RES: false,
+      status: response.status,
       msg:
         json.detail ||
         json.message ||
@@ -157,7 +209,10 @@ export async function apiFetch<T>(
     };
   }
 
-  return json;
+  return {
+    ...json,
+    status: response.status,
+  };
 }
 
 // API methods matching the API Reference
@@ -213,8 +268,8 @@ export const api = {
   },
 
   // Access Token APIs: /auth/my-token/
-  async getMyToken(): Promise<ApiResponse<AccessTokenData[]>> {
-    return apiFetch<AccessTokenData[]>("/auth/my-token/");
+  async getMyToken(page: number = 1): Promise<ApiResponse<AccessTokenData[]>> {
+    return apiFetch<AccessTokenData[]>(`/auth/my-token/?page=${page}`);
   },
 
   async createMyToken(payload: {
@@ -274,7 +329,7 @@ export const api = {
       body: JSON.stringify(payload),
     });
 
-    if (!res.RES) {
+    if (!res.RES && res.status !== 401) {
       res = await apiFetch<unknown>("/logic/views/edit/markdown", {
         method: "POST",
         body: JSON.stringify(payload),
@@ -292,35 +347,26 @@ export const api = {
     formData.append("icon", iconFile);
     formData.append("repo_id", repoId);
 
-    const token = getAuthToken();
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers["Authorization"] = `Token ${token}`;
-    }
-
-    let response = await fetch(`${API_BASE_URL}/logic/views/edit/repo-icon/`, {
-      method: "POST",
-      headers,
-      body: formData,
-    });
-
-    if (!response.ok) {
-      // Fallback without trailing slash
-      const fallback = await fetch(`${API_BASE_URL}/logic/views/edit/repo-icon`, {
+    let res = await apiFetch<{ icon?: string; [key: string]: unknown }>(
+      "/logic/views/edit/repo-icon/",
+      {
         method: "POST",
-        headers,
         body: formData,
-      });
-      if (fallback.ok) {
-        response = fallback;
-      }
+      },
+    );
+
+    if (!res.RES && res.status !== 401) {
+      // Fallback without trailing slash
+      res = await apiFetch<{ icon?: string; [key: string]: unknown }>(
+        "/logic/views/edit/repo-icon",
+        {
+          method: "POST",
+          body: formData,
+        },
+      );
     }
 
-    return response.json().catch(() => ({
-      RES: false,
-      msg: `Failed to parse response (${response.status} ${response.statusText})`,
-      data: null as unknown as { icon?: string; [key: string]: unknown },
-    }));
+    return res;
   },
 
   async updateRepository(
@@ -337,7 +383,7 @@ export const api = {
       body: JSON.stringify({ id, ...payload }),
     });
 
-    if (!res.RES) {
+    if (!res.RES && res.status !== 401) {
       // Fallback 1: POST /logic/views/update/my-repository/<id>/
       res = await apiFetch<Repository>(
         `/logic/views/update/my-repository/${encodeURIComponent(id)}/`,
@@ -348,7 +394,7 @@ export const api = {
       );
     }
 
-    if (!res.RES) {
+    if (!res.RES && res.status !== 401) {
       // Fallback 2: PATCH /logic/views/view/my-repository/<id>/
       res = await apiFetch<Repository>(
         `/logic/views/view/my-repository/${encodeURIComponent(id)}/`,
@@ -359,7 +405,7 @@ export const api = {
       );
     }
 
-    if (!res.RES) {
+    if (!res.RES && res.status !== 401) {
       // Fallback 3: PUT /logic/views/view/my-repository/<id>/
       res = await apiFetch<Repository>(
         `/logic/views/view/my-repository/${encodeURIComponent(id)}/`,
@@ -384,24 +430,10 @@ export const api = {
       formData.append("description", payload.description);
       formData.append("icon", payload.icon);
 
-      const token = getAuthToken();
-      const headers: Record<string, string> = {};
-      if (token) {
-        headers["Authorization"] = `Token ${token}`;
-      }
-      const response = await fetch(
-        `${API_BASE_URL}/logic/views/create/my-repository/`,
-        {
-          method: "POST",
-          headers,
-          body: formData,
-        },
-      );
-      return response.json().catch(() => ({
-        RES: false,
-        msg: `Failed to parse response (${response.status} ${response.statusText})`,
-        data: null as unknown as Repository,
-      }));
+      return apiFetch<Repository>("/logic/views/create/my-repository/", {
+        method: "POST",
+        body: formData,
+      });
     }
 
     return apiFetch<Repository>("/logic/views/create/my-repository/", {
@@ -429,6 +461,7 @@ export const api = {
     // Fallback: parameterized path
     if (
       !res.RES &&
+      res.status !== 401 &&
       res.msg &&
       (res.msg.includes("404") ||
         res.msg.includes("405") ||
@@ -446,6 +479,7 @@ export const api = {
     // Additional Fallback: DELETE /logic/views/delete/my-repository/<id>/
     if (
       !res.RES &&
+      res.status !== 401 &&
       res.msg &&
       (res.msg.includes("404") || res.msg.includes("405"))
     ) {
@@ -549,6 +583,120 @@ export const api = {
     return apiFetch<TagItem>("/logic/views/create/tags/", {
       method: "POST",
       body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteTag(tagId: number | string): Promise<ApiResponse<unknown>> {
+    return apiFetch<unknown>("/logic/views/create/delete-my-tag/", {
+      method: "POST",
+      body: JSON.stringify({ tag_id: tagId }),
+    });
+  },
+
+  async deleteTags(
+    tagIds: Array<number | string>,
+  ): Promise<{
+    deletedIds: Array<number | string>;
+    failedIds: Array<number | string>;
+    errorMsg?: string;
+    status?: number;
+  }> {
+    const deletedIds: Array<number | string> = [];
+    const failedIds: Array<number | string> = [];
+    let errorMsg: string | undefined;
+    let status: number | undefined;
+
+    for (const tagId of tagIds) {
+      const res = await this.deleteTag(tagId);
+      if (res.status === 401) {
+        return {
+          deletedIds,
+          failedIds: tagIds.filter((id) => !deletedIds.includes(id)),
+          errorMsg: res.msg,
+          status: 401,
+        };
+      }
+      if (res && res.RES) {
+        deletedIds.push(tagId);
+      } else {
+        failedIds.push(tagId);
+        if (!errorMsg) {
+          errorMsg = res?.msg || "Failed to delete selected tags.";
+        }
+        status = res?.status;
+      }
+    }
+
+    return { deletedIds, failedIds, errorMsg, status };
+  },
+
+  // Users CRUD (all authenticated via Token header in apiFetch)
+  async getUsers(
+    page: number = 1,
+  ): Promise<ApiResponse<ManagedUser[] | Record<string, unknown>>> {
+    return apiFetch<ManagedUser[] | Record<string, unknown>>(
+      `/logic/views/view/user/?page=${page}`,
+      {
+        method: "GET",
+      },
+    );
+  },
+
+  async getUserById(userId: string): Promise<ApiResponse<ManagedUser>> {
+    return apiFetch<ManagedUser>("/logic/views/view/user/", {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId }),
+    });
+  },
+
+  async createUser(payload: {
+    username: string;
+    name: string;
+    email?: string;
+    is_admin: boolean;
+  }): Promise<ApiResponse<ManagedUser>> {
+    const body: Record<string, unknown> = {
+      username: payload.username,
+      name: payload.name,
+      is_admin: payload.is_admin,
+    };
+    if (payload.email !== undefined && payload.email.trim() !== "") {
+      body.email = payload.email.trim();
+    }
+
+    return apiFetch<ManagedUser>("/logic/views/create/user/", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  async editUser(payload: {
+    user_id: string;
+    username: string;
+    name: string;
+    email?: string;
+    is_admin: boolean;
+  }): Promise<ApiResponse<ManagedUser>> {
+    const body: Record<string, unknown> = {
+      user_id: payload.user_id,
+      username: payload.username,
+      name: payload.name,
+      is_admin: payload.is_admin,
+    };
+    if (payload.email !== undefined) {
+      body.email = payload.email.trim();
+    }
+
+    return apiFetch<ManagedUser>("/logic/views/edit/user/", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  async deleteUser(userId: string): Promise<ApiResponse<unknown>> {
+    return apiFetch<unknown>("/logic/views/create/user_delete/", {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId }),
     });
   },
 };
