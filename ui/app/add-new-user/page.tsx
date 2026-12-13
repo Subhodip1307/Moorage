@@ -136,7 +136,7 @@ export default function AddNewUserPage() {
         }
       } catch {
         if (!isCancelled) {
-          setErrorMsg("Could not connect to API server at " + API_BASE_URL);
+          // setErrorMsg("Could not connect to API server at " + API_BASE_URL);
           setUsers([]);
         }
       } finally {
