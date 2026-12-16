@@ -328,7 +328,7 @@ export default function RepoDetailsModal({
                   <tr>
                     <th className="px-4 py-3 font-medium">Digest</th>
                     <th className="px-4 py-3 font-medium">Size</th>
-                    <th className="px-4 py-3 font-medium">Storage Path</th>
+                    {/* <th className="px-4 py-3 font-medium">Storage Path</th> */}
                     <th className="px-4 py-3 font-medium">Created</th>
                   </tr>
                 </thead>
@@ -372,9 +372,9 @@ export default function RepoDetailsModal({
                         <td className="px-4 py-3 font-semibold text-zinc-700 dark:text-zinc-300">
                           {formatBytes(blob.size)}
                         </td>
-                        <td className="px-4 py-3 font-mono text-[11px] text-zinc-500 truncate max-w-sm">
+                        {/* <td className="px-4 py-3 font-mono text-[11px] text-zinc-500 truncate max-w-sm">
                           {blob.storage_path}
-                        </td>
+                        </td> */}
                         <td className="px-4 py-3 text-zinc-500 text-[11px]">
                           {blob.created_at
                             ? new Date(blob.created_at).toLocaleString()

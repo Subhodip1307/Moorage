@@ -30,6 +30,7 @@ import {
   Repository,
   TagItem,
   BlobItem,
+  MarkdownTemplate,
 } from "@/lib/api";
 
 function formatBytes(bytes: number, decimals = 2) {
@@ -39,6 +40,60 @@ function formatBytes(bytes: number, decimals = 2) {
   const sizes = ["Bytes", "KB", "MB", "GB", "TB"];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
+}
+
+function normalizeTemplatesList(data: unknown): MarkdownTemplate[] {
+  if (Array.isArray(data)) return data as MarkdownTemplate[];
+  if (data && typeof data === "object") {
+    const d = data as Record<string, unknown>;
+    if (Array.isArray(d.results)) return d.results as MarkdownTemplate[];
+    if (Array.isArray(d.templates)) return d.templates as MarkdownTemplate[];
+    if (Array.isArray(d.items)) return d.items as MarkdownTemplate[];
+    if (Array.isArray(d.data)) return d.data as MarkdownTemplate[];
+  }
+  return [];
+}
+
+function extractRepositorySizeDisplay(res: unknown): string {
+  if (!res || typeof res !== "object") return "—";
+  const root = res as Record<string, unknown>;
+  const data = root.data !== undefined ? root.data : root;
+
+  if (typeof data === "number") {
+    return formatBytes(data);
+  }
+  if (typeof data === "string") {
+    const trimmed = data.trim();
+    if (!trimmed) return "—";
+    const numeric = Number(trimmed);
+    return Number.isFinite(numeric) ? formatBytes(numeric) : trimmed;
+  }
+  if (data && typeof data === "object") {
+    const obj = data as Record<string, unknown>;
+    const formatted =
+      obj.formatted_size ??
+      obj.human_size ??
+      obj.size_human ??
+      obj.display_size;
+    if (typeof formatted === "string" && formatted.trim()) {
+      return formatted.trim();
+    }
+
+    const raw =
+      obj.repository_size ??
+      obj.total_size ??
+      obj.size ??
+      obj.bytes ??
+      obj.total_bytes;
+    if (typeof raw === "number") {
+      return formatBytes(raw);
+    }
+    if (typeof raw === "string" && raw.trim()) {
+      const numeric = Number(raw.trim());
+      return Number.isFinite(numeric) ? formatBytes(numeric) : raw.trim();
+    }
+  }
+  return "—";
 }
 
 export default function RepoDetailsClient() {
@@ -75,12 +130,40 @@ export default function RepoDetailsClient() {
   const [isSavingMarkdown, setIsSavingMarkdown] = useState(false);
   const [markdownSaveError, setMarkdownSaveError] = useState("");
   const [markdownSuccessToast, setMarkdownSuccessToast] = useState("");
+  const [templates, setTemplates] = useState<MarkdownTemplate[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [isLoadingTemplates, setIsLoadingTemplates] = useState(false);
+  const [repoSize, setRepoSize] = useState<string>("—");
 
-  const handleStartEditMarkdown = () => {
+  const handleStartEditMarkdown = async () => {
     setMarkdownInput(repo?.markdown || "");
     setMarkdownSaveError("");
     setEditMarkdownTab("write");
+    setSelectedTemplateId("");
     setIsEditingMarkdown(true);
+    setIsLoadingTemplates(true);
+
+    try {
+      const res = await api.getAllMarkdownTemplates();
+      if (res && res.RES) {
+        setTemplates(normalizeTemplatesList(res.data));
+      } else {
+        setTemplates([]);
+      }
+    } catch {
+      setTemplates([]);
+    } finally {
+      setIsLoadingTemplates(false);
+    }
+  };
+
+  const handleSelectTemplate = (templateId: string) => {
+    setSelectedTemplateId(templateId);
+    if (!templateId) return;
+    const chosen = templates.find((t) => String(t.id) === templateId);
+    if (chosen) {
+      setMarkdownInput(chosen.markdown || "");
+    }
   };
 
   const handleCancelEditMarkdown = () => {
@@ -202,9 +285,10 @@ export default function RepoDetailsClient() {
       setErrorMsg("");
 
       try {
-        const [repoRes, tagsRes] = await Promise.all([
+        const [repoRes, tagsRes, sizeRes] = await Promise.all([
           api.getRepository(repoId),
           api.getTags(repoId),
+          api.getRepositorySize(repoId).catch(() => null),
         ]);
 
         if (isCancelled) return;
@@ -241,6 +325,12 @@ export default function RepoDetailsClient() {
           setTags([]);
           setSelectedTagIds([]);
         }
+
+        if (sizeRes && sizeRes.RES) {
+          setRepoSize(extractRepositorySizeDisplay(sizeRes));
+        } else {
+          setRepoSize("—");
+        }
       } catch {
         if (!isCancelled) {
           setErrorMsg("Failed to connect to API server at " + API_BASE_URL);
@@ -264,7 +354,7 @@ export default function RepoDetailsClient() {
       {/* Top Breadcrumb / Back Navigation */}
       <div className="flex items-center justify-between gap-4">
         <Link
-          href="/"
+          href="/repositories"
           className="inline-flex items-center gap-2 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -311,7 +401,7 @@ export default function RepoDetailsClient() {
           </div>
           <div className="pt-1">
             <Link
-              href="/"
+              href="/repositories"
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-white dark:hover:bg-zinc-100 dark:text-zinc-900 transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -377,7 +467,7 @@ export default function RepoDetailsClient() {
             </div>
 
             {/* Repository Meta Info Bar */}
-            <div className="px-6 py-4 bg-zinc-50/40 dark:bg-zinc-950/30 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+            <div className="px-6 py-4 bg-zinc-50/40 dark:bg-zinc-950/30 grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
               <div>
                 <span className="text-zinc-400 text-[11px] block">Tags</span>
                 <span className="font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5 mt-0.5">
@@ -392,6 +482,15 @@ export default function RepoDetailsClient() {
                 <span className="font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5 mt-0.5">
                   <Layers className="w-3.5 h-3.5 text-zinc-400" />
                   {repo.manifest_count ?? 0}
+                </span>
+              </div>
+              <div>
+                <span className="text-zinc-400 text-[11px] block">
+                  Repository Size
+                </span>
+                <span className="font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5 mt-0.5">
+                  <HardDrive className="w-3.5 h-3.5 text-zinc-400" />
+                  {repoSize}
                 </span>
               </div>
               <div>
@@ -627,7 +726,7 @@ export default function RepoDetailsClient() {
                     <tr>
                       <th className="px-4 py-3 font-medium">Digest</th>
                       <th className="px-4 py-3 font-medium">Size</th>
-                      <th className="px-4 py-3 font-medium">Storage Path</th>
+                      {/* <th className="px-4 py-3 font-medium">Storage Path</th> */}
                       <th className="px-4 py-3 font-medium">Created</th>
                     </tr>
                   </thead>
@@ -674,9 +773,9 @@ export default function RepoDetailsClient() {
                           <td className="px-4 py-3 font-semibold text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
                             {formatBytes(blob.size)}
                           </td>
-                          <td className="px-4 py-3 font-mono text-[11px] text-zinc-500 truncate max-w-sm">
+                          {/* <td className="px-4 py-3 font-mono text-[11px] text-zinc-500 truncate max-w-sm">
                             {blob.storage_path}
-                          </td>
+                          </td> */}
                           <td className="px-4 py-3 text-zinc-500 text-[11px] whitespace-nowrap">
                             {blob.created_at
                               ? new Date(blob.created_at).toLocaleString()
@@ -726,8 +825,8 @@ export default function RepoDetailsClient() {
             <div className="p-6">
               {isEditingMarkdown ? (
                 <div className="space-y-4">
-                  {/* Write / Preview Tab switcher */}
-                  <div className="flex items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-2">
+                  {/* Write / Preview Tab switcher + Select Template */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-2">
                     <div className="flex gap-1">
                       <button
                         type="button"
@@ -751,6 +850,35 @@ export default function RepoDetailsClient() {
                       >
                         Preview
                       </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <label
+                        htmlFor="select-markdown-template"
+                        className="text-xs font-medium text-zinc-500 dark:text-zinc-400 whitespace-nowrap"
+                      >
+                        Select template
+                      </label>
+                      <select
+                        id="select-markdown-template"
+                        value={selectedTemplateId}
+                        onChange={(e) => handleSelectTemplate(e.target.value)}
+                        disabled={isLoadingTemplates}
+                        className="px-2.5 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-100 cursor-pointer disabled:opacity-50"
+                      >
+                        <option value="">
+                          {isLoadingTemplates
+                            ? "Loading templates..."
+                            : templates.length === 0
+                              ? "No templates available"
+                              : "Choose a template..."}
+                        </option>
+                        {templates.map((t) => (
+                          <option key={String(t.id)} value={String(t.id)}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
 
