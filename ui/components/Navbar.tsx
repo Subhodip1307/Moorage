@@ -49,7 +49,7 @@ export default function Navbar() {
       setIsLoggingOut(true);
       setIsProfileOpen(false);
       await api.logout();
-      router.push("/login");
+      router.push("/");
       router.refresh();
     } catch (error) {
       console.error("Logout failed:", error);
@@ -91,7 +91,7 @@ export default function Navbar() {
   return (
     <header className="h-16 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/85 dark:bg-zinc-950/85 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30 transition-colors">
       {/* Left: Logo */}
-      <Link href="/" className="flex items-center gap-3 group">
+      <Link href="/repositories" className="flex items-center gap-3 group">
         <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-zinc-900 to-zinc-700 text-white dark:from-zinc-100 dark:to-zinc-300 dark:text-zinc-900 flex items-center justify-center shadow-sm ring-1 ring-black/5 dark:ring-white/10 transition-transform group-hover:scale-105">
           <Vault className="w-5 h-5" />
         </div>

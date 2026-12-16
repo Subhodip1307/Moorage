@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://10.10.0.162:8000"
-).replace(/\/$/, "");
+const API_BASE_URL = 
+  process.env.NEXT_PUBLIC_API_URL 
+
 
 export async function POST(request: Request) {
   try {

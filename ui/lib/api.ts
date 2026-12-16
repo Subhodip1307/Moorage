@@ -105,6 +105,14 @@ export interface ManagedUser {
   updated_at?: string | null;
 }
 
+export interface MarkdownTemplate {
+  id: string | number;
+  name: string;
+  markdown: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
 interface ApiResponse<T> {
   RES: boolean;
   msg?: string;
@@ -160,6 +168,7 @@ export function setAuthToken(token: string): void {
   localStorage.setItem("auth_token", token);
   // Also store in document.cookie for SSR / route handlers
   document.cookie = `auth_token=${encodeURIComponent(token)}; path=/; max-age=86400; SameSite=Lax`;
+  window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
 }
 
 export function removeAuthToken(): void {
@@ -178,10 +187,10 @@ export function handleUnauthorized(): void {
   if (
     typeof window !== "undefined" &&
     !isRedirectingToLogin &&
-    window.location.pathname !== "/login"
+    window.location.pathname !== "/"
   ) {
     isRedirectingToLogin = true;
-    window.location.replace("/login");
+    window.location.replace("/");
   }
 }
 
@@ -359,6 +368,20 @@ export const api = {
     return apiFetch<any>(`/logic/views/view/my-repository/?page=${page}`);
   },
 
+  async searchRepositories(
+    search: string,
+    page: number = 1,
+    size: number = 10,
+  ): Promise<ApiResponse<Repository[] | Record<string, unknown>>> {
+    return apiFetch<Repository[] | Record<string, unknown>>(
+      `/logic/views/create/search-repository/?page=${page}&size=${size}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ search }),
+      },
+    );
+  },
+
   async getRepository(id: string): Promise<ApiResponse<Repository>> {
     return apiFetch<Repository>(`/logic/views/view/my-repository/${id}/`);
   },
@@ -467,12 +490,16 @@ export const api = {
     name: string;
     description: string;
     icon?: File | null;
+    template_id?: string;
   }): Promise<ApiResponse<Repository>> {
     if (payload.icon) {
       const formData = new FormData();
       formData.append("name", payload.name);
       formData.append("description", payload.description);
       formData.append("icon", payload.icon);
+      if (payload.template_id) {
+        formData.append("template_id", payload.template_id);
+      }
 
       return apiFetch<Repository>("/logic/views/create/my-repository/", {
         method: "POST",
@@ -480,12 +507,17 @@ export const api = {
       });
     }
 
+    const body: Record<string, unknown> = {
+      name: payload.name,
+      description: payload.description,
+    };
+    if (payload.template_id) {
+      body.template_id = payload.template_id;
+    }
+
     return apiFetch<Repository>("/logic/views/create/my-repository/", {
       method: "POST",
-      body: JSON.stringify({
-        name: payload.name,
-        description: payload.description,
-      }),
+      body: JSON.stringify(body),
     });
   },
 
@@ -750,5 +782,81 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ user_id: userId }),
     });
+  },
+
+  // Markdown Templates CRUD
+  async getMarkdownTemplates(
+    page: number = 1,
+  ): Promise<ApiResponse<MarkdownTemplate[] | Record<string, unknown>>> {
+    return apiFetch<MarkdownTemplate[] | Record<string, unknown>>(
+      `/logic/views/view/markdown-template/?page=${page}`,
+      {
+        method: "GET",
+      },
+    );
+  },
+
+  async getMarkdownTemplate(
+    id: string | number,
+  ): Promise<ApiResponse<MarkdownTemplate>> {
+    return apiFetch<MarkdownTemplate>(
+      `/logic/views/view/markdown-template/${encodeURIComponent(String(id))}/`,
+      {
+        method: "GET",
+      },
+    );
+  },
+
+  async createMarkdownTemplate(payload: {
+    name: string;
+    markdown: string;
+  }): Promise<ApiResponse<MarkdownTemplate>> {
+    return apiFetch<MarkdownTemplate>("/logic/views/create/markdown-template/", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async editMarkdownTemplate(payload: {
+    id: string | number;
+    name: string;
+    markdown: string;
+  }): Promise<ApiResponse<MarkdownTemplate>> {
+    return apiFetch<MarkdownTemplate>("/logic/views/edit/markdown-template/", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteMarkdownTemplate(
+    id: string | number,
+  ): Promise<ApiResponse<unknown>> {
+    return apiFetch<unknown>("/logic/views/create/markdown-template/", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    });
+  },
+
+  async getAllMarkdownTemplates(): Promise<
+    ApiResponse<MarkdownTemplate[] | Record<string, unknown>>
+  > {
+    return apiFetch<MarkdownTemplate[] | Record<string, unknown>>(
+      "/logic/views/view/all-markdown-templates/",
+      {
+        method: "GET",
+      },
+    );
+  },
+
+  async getRepositorySize(
+    repoId: string,
+  ): Promise<ApiResponse<Record<string, unknown> | number | string>> {
+    return apiFetch<Record<string, unknown> | number | string>(
+      "/logic/views/create/repository-size/",
+      {
+        method: "POST",
+        body: JSON.stringify({ id: repoId }),
+      },
+    );
   },
 };

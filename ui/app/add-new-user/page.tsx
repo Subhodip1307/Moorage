@@ -121,7 +121,7 @@ export default function AddNewUserPage() {
   // Redirect non-admin users away from /add-new-user
   useEffect(() => {
     if (!getIsAdmin()) {
-      router.replace("/");
+      router.replace("/repositories");
     }
   }, [isCurrentUserAdmin, router]);
 
@@ -378,7 +378,7 @@ export default function AddNewUserPage() {
             </p>
           </div>
           <Link
-            href="/"
+            href="/repositories"
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-white dark:hover:bg-zinc-100 dark:text-zinc-900 transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
