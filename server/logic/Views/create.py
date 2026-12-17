@@ -7,7 +7,7 @@ from rest_framework.response import Response
 from accounts.common import BaseClass,BaseAdminClass
 from repo.models import Repository,Tag
 # from .serializer import RepositorySerializer
-from logic.tasks import delete_tag
+from logic.tasks import delete_tag,delete_repo,delete_user
 from accounts.models import User
 from django.conf import settings
 from logic.models import MarkdownTemplate
@@ -105,7 +105,11 @@ class DeleteMyRepository(BaseClass):
     """
 
     def create(self, request):
-        print(request.data)
+        repo_id=request.data.get("id")
+        repo=Repository.objects.get(pk=repo_id,created_by=request.user)
+        repo.active=False
+        repo.save()
+        delete_repo.delay(repo_id)
         return Response({"RES": True, "msg": "Deleted Repository."})
 
 class DeleteMyTag(BaseClass):
@@ -115,7 +119,7 @@ class DeleteMyTag(BaseClass):
     def create(self, request):
         print(request.data)
         tag_id=request.data.get("tag_id")
-        tag=Tag.objects.get(pk=tag_id)
+        tag=Tag.objects.get(pk=tag_id,repository__created_by=request.user)
         manifest_id=tag.manifest.pk
         repo_id=tag.repository.pk
         delete_tag.delay(manifest_id,repo_id)
@@ -130,7 +134,7 @@ class CreateUser(BaseAdminClass):
     POST:
     {
         "username": "rahul123",
-        "email": "rahul@gmail.com",
+        "email": "rahul@example.com",
         "name": "Rahul Sharma",
         "password": "SecurePassword123",
         "is_superuser": false
@@ -183,13 +187,15 @@ class DeleteUser(BaseAdminClass):
     """
 
     def create(self, request):
+        #TODO: remove all repos owns by the use
         user_id = request.data.get("user_id")
         try:
             user = User.objects.get(id=user_id)
         except User.DoesNotExist:
             return Response({"RES":False,"msg": "User not found"})
-
-        user.delete()
+        user.delete=True
+        user.save()
+        delete_user.delay(user.pk)
         return Response({"RES":True,"msg": "User deleted successfully"})
 
 

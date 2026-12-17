@@ -1,37 +1,35 @@
 use crate::structures::{DockerManifest, LayerSource, ManifestPayload};
-use moor::{Ac, init_client, separate_tag_n_image,clear_file};
+use moor::get_docker_path;
+use moor::{Ac, clear_file, init_client, separate_tag_n_image};
 use reqwest::StatusCode;
-use reqwest::header::{CONTENT_TYPE};
+use reqwest::header::CONTENT_TYPE;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tar::Builder;
 use urlencoding::encode;
 use uuid::Uuid;
-use std::time::Duration;
-use moor::get_docker_path;
 
 const EXPORT_PATH: &str = "/tmp/Moorage/download";
 const BASE_DOMAIN: &str = "http://127.0.0.1:9000/v1/pull/";
 
 pub fn pull(image_reference: &str) {
-    let working_path =match  genarate_path() {
-        Ok(v)=>v,
-        Err(e)=>{
+    let working_path = match genarate_path() {
+        Ok(v) => v,
+        Err(e) => {
             println!("{e}");
-            return
+            return;
         }
-    }; 
+    };
 
-    match pull_image(image_reference,&working_path) {
-        Ok(_) =>{ 
-            match load_image(&working_path)  {
-                Ok(_)=>println!("Image Pulled & Saved"),
-                Err(e)=>println!("Load Image error: {e}")
-            }
-            }
+    match pull_image(image_reference, &working_path) {
+        Ok(_) => match load_image(&working_path) {
+            Ok(_) => println!("Image Pulled & Saved"),
+            Err(e) => println!("Load Image error: {e}"),
+        },
         Err(e) => {
             eprintln!("error: {e}");
             std::process::exit(1)
@@ -40,7 +38,10 @@ pub fn pull(image_reference: &str) {
     clear_file(working_path)
 }
 
-fn pull_image(image_reference: &str,working_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+fn pull_image(
+    image_reference: &str,
+    working_path: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (image, tag) = separate_tag_n_image(image_reference);
     let client = init_client();
     let manifest = match fetch_manifest(client.clone(), image.clone(), tag.clone()) {
@@ -101,8 +102,7 @@ fn fetch_manifest(
     // we can't have 400 bad request here
     if res.status() == StatusCode::UNAUTHORIZED || res.status() == StatusCode::FORBIDDEN {
         Err("Unauthorized Request".into())
-    }else
-    if res.status() == StatusCode::NOT_FOUND {
+    } else if res.status() == StatusCode::NOT_FOUND {
         Err("fetch manifest details: not found".into())
     } else if res.status() == StatusCode::OK {
         Ok(res.json::<ManifestPayload>()?)
@@ -169,25 +169,24 @@ fn download_all_manifest(
     Ok(layers_path)
 }
 
-
-fn load_image(file_path:&Path) -> Result<(), Box<dyn std::error::Error>>{
+fn load_image(file_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let client = reqwest::blocking::Client::builder()
-    .unix_socket(get_docker_path()?)
-    .timeout(None) 
-    .build()?;
+        .unix_socket(get_docker_path()?)
+        .timeout(None)
+        .build()?;
 
-    let file=File::open(file_path.with_extension("tar"))?;
+    let file = File::open(file_path.with_extension("tar"))?;
 
     let resp = client
-    .post("http://localhost/images/load?quiet=1")
-    .header(CONTENT_TYPE, "application/x-tar")
-    .body(file)
-    .send()?
-    .error_for_status()?;
-    let resp_text=resp.text()?;
+        .post("http://localhost/images/load?quiet=1")
+        .header(CONTENT_TYPE, "application/x-tar")
+        .body(file)
+        .send()?
+        .error_for_status()?;
+    let resp_text = resp.text()?;
     dbg!(&resp_text);
     if resp_text.contains("errorDetail") {
-        return Err(format!("Image Load error: {}",resp_text).into())
+        return Err(format!("Image Load error: {}", resp_text).into());
     }
     Ok(())
 }

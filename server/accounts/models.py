@@ -15,7 +15,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     date_joined = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     objects = UserManager()
-
+    delete=models.BooleanField(default=False)
     USERNAME_FIELD = "username"
     REQUIRED_FIELDS = []
     class Meta:

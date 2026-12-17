@@ -1,9 +1,9 @@
 use keyring::Entry;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
-use std::sync::Arc;
-use std::time::Duration;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 pub type Ac = reqwest::blocking::Client;
 
@@ -40,9 +40,12 @@ pub fn init_client() -> Ac {
 }
 
 pub fn get_auth_token() -> Result<String, Box<dyn std::error::Error>> {
-    // TODO: ensure the token has char that are allowed to be header
     let entry = Entry::new("Moorage", "Etheric_Sea")?;
-    let token = entry.get_password()?;
+    let token = entry.get_password()?.trim().to_string();
+
+    if token.is_empty() || !token.chars().all(|c| c.is_ascii_graphic()) {
+        return Err("stored auth token is empty or contains invalid characters".into());
+    }
     Ok(token)
 }
 
@@ -53,16 +56,21 @@ pub fn clear_file(file_path: PathBuf) {
 
 pub fn get_docker_path() -> Result<String, Box<dyn std::error::Error>> {
     let out = std::process::Command::new("docker")
-    .args(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"])
-    .output()?;
-    if out.status.success(){
-        let host=String::from_utf8(out.stdout)?;
-        
-        match host.strip_prefix("unix://") {
-            Some(path) => return Ok(path.to_string()),           // "/Users/you/.docker/run/docker.sock"
+        .args([
+            "context",
+            "inspect",
+            "--format",
+            "{{.Endpoints.docker.Host}}",
+        ])
+        .output()?;
+    if out.status.success() {
+        let host = String::from_utf8(out.stdout)?;
+
+        match host.trim().strip_prefix("unix://") {
+            Some(path) => return Ok(path.to_string()), // "/Users/you/.docker/run/docker.sock"
             None => return Err("unsupported Docker host".into()),
         };
-     }
+    }
     // TODO: implement Fallback
     Err(String::from_utf8_lossy(&out.stderr).into())
 }

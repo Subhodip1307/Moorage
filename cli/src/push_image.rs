@@ -1,11 +1,13 @@
 use crate::structures::{ApiData, LayerSource, Manifest, ManifestPayload};
-use moor::{Ac, init_client, separate_tag_n_image,clear_file};
+use moor::get_docker_path;
+use moor::{Ac, clear_file, init_client, separate_tag_n_image};
 use rayon::prelude::*;
 use reqwest::StatusCode;
 use reqwest::header::CONTENT_TYPE;
-use std::fs::{File};
+use std::fs::File;
 use std::thread;
 use std::time::Duration;
+use std::time::Instant;
 use std::{
     cmp::min,
     path::{Path, PathBuf},
@@ -13,10 +15,12 @@ use std::{
 };
 use tar::Archive;
 use uuid::Uuid;
-use moor::get_docker_path;
+use indicatif::{MultiProgress, ProgressBar, ProgressFinish, ProgressStyle};
+use std::borrow::Cow;
 
 const EXPORT_PATH: &str = "/tmp/Moorage/download";
-const BASE_DOMAIN: &str = "http://127.0.0.1:8000/v1/";
+// const BASE_DOMAIN: &str = "https://backend-hub.divergentcs.in/v1/";
+const BASE_DOMAIN: &str = "http://localhost:9000/v1/";
 
 /*
 TODO:
@@ -28,6 +32,7 @@ pub fn push(image_reference: &str) {
     std::fs::create_dir_all(EXPORT_PATH).unwrap();
     let (image_name, tag) = separate_tag_n_image(image_reference);
     let client = init_client();
+    let t = Instant::now();
     match check_repo(image_name.clone(), client.clone()) {
         Err(e) => {
             println!("{e}");
@@ -40,59 +45,47 @@ pub fn push(image_reference: &str) {
             }
         }
     };
+    eprintln!("[time] checking repo: {:.2?}", t.elapsed());
     // ex : image_reference :- "mongo:v1"  or "mongo"
+    let t = Instant::now();
     let exported_path = match pull_image(image_reference) {
         Ok(p) => p,
         Err(e) => {
-            println!("error in 17 {e}");
+            println!("error in image pull: {e}");
             return;
         }
     }; // contains full path of the exported folder
-    match unzip_image(&exported_path) {
-        Ok(_) => {
-            if let Err(e) = read_manifest(&exported_path, image_name, tag, client) {
-                println!("{e}");
-            };
-        }
-        Err(e) => {
-            eprintln!("{e}");
-        }
-    }
+    eprintln!("[time] export image: {:.2?}", t.elapsed());
+    let t = Instant::now();
+    if let Err(e) = read_manifest(&exported_path, image_name, tag, client) {
+        println!("{e}");
+    };
+    eprintln!("[time] pushed image: {:.2?}", t.elapsed());
+
     clear_file(exported_path);
 }
 
 fn pull_image(image_reference: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
     // handel 404 here
     let client = reqwest::blocking::Client::builder()
-        .unix_socket(get_docker_path()?) //TODO: docker socket address may not be same for every system
-        .timeout(Duration::from_secs(60)) // big images take a while; default is 30s
+        .unix_socket(get_docker_path()?)
+        .timeout(None)
         .build()?;
 
-    let image_export_path: PathBuf = Path::new(EXPORT_PATH).join(format!("{}.tar", Uuid::new_v4()));
+    let dest: PathBuf = Path::new(EXPORT_PATH).join(Uuid::new_v4().to_string());
 
-    let mut resp = client
+    let resp = client
         .get(format!("http://localhost/images/{}/get", image_reference))
         .send()?
         .error_for_status()?;
 
-    let mut file = File::create(&image_export_path)?;
-
-    match resp.copy_to(&mut file) {
-        Err(e) => {
-            clear_file(image_export_path);
-            return Err(Box::new(e));
-        }
-        Ok(_) => {}
-    }; // streams to disk, doesn't load it all into memory
-    Ok(image_export_path.with_extension(""))
-}
-
-
-
-fn unzip_image(package_path: &Path) -> std::io::Result<()> {
-    let mut archive = Archive::new(File::open(package_path.with_extension("tar"))?);
-    archive.unpack(package_path)?;
-    Ok(())
+    let reader = std::io::BufReader::with_capacity(1024 * 1024, resp);
+    let mut archive = Archive::new(reader);
+    if let Err(e) = archive.unpack(&dest) {
+        let _ = std::fs::remove_dir_all(&dest);
+        return Err(e.into());
+    }
+    Ok(dest)
 }
 
 fn read_manifest(
@@ -132,7 +125,16 @@ fn read_manifest(
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(thread_count) // your computed value
         .build()?;
+    let multi_progess_bar  = MultiProgress::new();
+    let progess_style = ProgressStyle::with_template(
+        "{prefix:<14} [{elapsed}] {bar:20.red/blue} {pos:>3}/{len:3} {msg}"
+    )?
+    .progress_chars("##-");
 
+    let main_progress_bar = multi_progess_bar.add(ProgressBar::new((all_layers.len()+2 ).try_into()?));
+    main_progress_bar.set_style(progess_style.clone());
+    main_progress_bar.set_prefix("Total Progress: ");
+    
     let errors: Vec<String> = pool.install(|| {
         all_layers_iter
             .par_iter()
@@ -141,6 +143,9 @@ fn read_manifest(
                     image_name: image_name.clone(),
                     digest: layer.digest.clone(),
                     file_path: folder_path.clone(),
+                    progess_style: progess_style.clone(),
+                    multi_progess_bar: multi_progess_bar.clone(),
+                    main_progress_bar:main_progress_bar.clone()
                 };
                 push_api_collections(client.clone(), data)
                     .map_err(|e| format!("{}: {}", layer.digest, e)) // Box<dyn Error> -> String
@@ -158,8 +163,17 @@ fn read_manifest(
         )
         .into());
     }
-    println!("now uploading manifest");
+
+    let pb=multi_progess_bar.insert_before(&main_progress_bar,
+    ProgressBar::new(20).with_finish(ProgressFinish::WithMessage(Cow::Borrowed("Pushed!"))),
+    );
+    pb.set_style(progess_style);
+    pb.set_prefix("Uploading Manifest");
     upload_manifest(client, image_name, tag, config_layer, all_layers)?;
+    pb.inc(20);
+    pb.finish_using_style();
+    main_progress_bar.inc(1);
+    main_progress_bar.finish();
     Ok(())
 }
 
@@ -181,14 +195,31 @@ fn create_config_layer(
 }
 
 fn push_api_collections(api_client: Ac, data: ApiData) -> Result<(), Box<dyn std::error::Error>> {
+     let name = format!("Processing: {}",data.get_sliced_digest());
+     let pb=data.multi_progess_bar.insert_before(&data.main_progress_bar,
+    ProgressBar::new(20).with_finish(ProgressFinish::WithMessage(Cow::Borrowed("Pushed!"))),
+    );
+    pb.set_style(data.progess_style.clone());
+    pb.set_prefix(name);
+
     // this function will push all blobs
     if !check_blob(api_client.clone(), &data)? {
         // result is false just need to send the manifest
+        pb.inc(20);
+        pb.finish_using_style();
+            data.main_progress_bar.inc(1);
         return Ok(());
     };
+    // TODO: implement pb.abandon_with_message for erros
+    pb.inc(5);
     let session_id = create_upload_session(api_client.clone(), &data)?;
+    pb.inc(5);
     upload_chunk(api_client.clone(), &data, &session_id)?;
+    pb.inc(5);
     finalize_upload(api_client.clone(), &data, &session_id)?;
+    pb.inc(5);
+    pb.finish_using_style();
+    data.main_progress_bar.inc(1);
     Ok(())
 }
 
@@ -258,6 +289,7 @@ fn create_upload_session(
         Some(v) => v,
         None => return Err("upload ID not found".into()),
     };
+    // println!("The session_id {:?}",sessions_id);
     Ok(sessions_id.to_str()?.to_string())
 }
 
@@ -266,6 +298,7 @@ fn upload_chunk(
     data: &ApiData,
     sessions_id: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // TODO: imporve the upload chuks
     let file = File::open(data.get_path())?;
 
     let res = api_client
@@ -277,6 +310,7 @@ fn upload_chunk(
         .header(CONTENT_TYPE, "application/octet-stream")
         .body(file)
         .timeout(Duration::from_mins(60))
+        // .tcp_keepalive(Duration::from_secs(30))
         .send()?;
     if res.status() == StatusCode::ACCEPTED {
         Ok(())

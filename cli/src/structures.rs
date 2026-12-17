@@ -5,12 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Serialize)]
-pub struct CLiLogin{
-    pub username:String,
-    pub token:String,
+pub struct CLiLogin {
+    pub username: String,
+    pub token: String,
 }
-
-
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -31,13 +29,26 @@ pub struct LayerSource {
 pub struct ApiData {
     pub image_name: Arc<String>,
     pub digest: String,
-    pub file_path: Arc<PathBuf>, //actually the folder path
+    pub file_path: Arc<PathBuf>, //actually the folder path,
+    pub progess_style:indicatif::style::ProgressStyle,
+    pub multi_progess_bar:indicatif::MultiProgress,
+    pub main_progress_bar:indicatif::ProgressBar
 }
+
 impl ApiData {
+    fn get_hash(&self)->&str{
+        self.digest.split(":").collect::<Vec<&str>>()[1]
+    }
     pub fn get_path(&self) -> PathBuf {
-        let hash = self.digest.split(":").collect::<Vec<&str>>()[1];
+        let hash = self.get_hash();
         // println!("the previos");
         self.file_path.join(format!("blobs/sha256/{}", hash))
+    }
+    pub fn get_sliced_digest(&self)->&str{
+        // used for display
+        let hash = self.get_hash();
+        let end = hash.char_indices().nth(10).map_or(hash.len(), |(i, _)| i);
+        &hash[..end]
     }
 }
 

@@ -92,3 +92,10 @@ def delete_unused_blobs(digests):
             #nobody uses it -> delete the file, then the row
             Path(blob.storage_path).unlink(missing_ok=True)
             blob.delete()
+
+@shared_task
+def delete_user(user_id):
+    all_repo=Repository.objects.filter(created_by__id=user_id)
+    all_repo.update(active=False)
+    for i in all_repo:
+        delete_repo.delay(i.pk)
