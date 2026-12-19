@@ -6,7 +6,6 @@ import json
 from rest_framework.response import Response
 from accounts.common import BaseClass,BaseAdminClass
 from repo.models import (Repository,Blob,Manifest,RepositoryManifest,Tag)
-# from .serializer import (RepositorySerializer,BlobSerializer,ManifestSerializer,RepositoryManifestSerializer,TagSerializer)
 from rest_framework.pagination import PageNumberPagination
 from accounts.models import User
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
@@ -162,13 +161,6 @@ class RepositoryManifestViewSet(BaseClass):
 
     list     GET  /logic/views/view/repository-manifests/     [?repo=<uuid>]
     """
-
-    # def list(self, request):
-    #     repo_id = request.query_params.get("repo")
-    #     qs = RepositoryManifest.objects.filter(repository__created_by=request.user,repository_id=repo_id).select_related("repository", "manifest")
-    #     serializer = RepositoryManifestSerializer(qs, many=True)
-    #     return Response({"RES": True, "msg": "", "data": serializer.data})
-
     def list(self, request):
         repo_id = request.query_params.get("repo")
         qs = RepositoryManifest.objects.filter(repository__created_by=request.user, repository_id=repo_id).values("id",  "repository","repository__name","manifest","manifest__digest","manifest__media_type")

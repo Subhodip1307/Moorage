@@ -79,3 +79,8 @@ pub struct DockerManifest {
     pub repo_tags: Vec<String>,
     pub layers: Vec<String>,
 }
+
+#[derive(Serialize,Deserialize)]
+pub struct MoorConfig{
+   pub basedomain:String
+}

@@ -3,10 +3,11 @@ mod login;
 mod pull_image;
 mod push_image;
 mod structures;
+mod init;
 use login::init_login;
 use pull_image::pull;
 use push_image::push;
-// mod init;
+use init::init;
 
 fn print_usage(program: &str) {
     println!("Usage:");
@@ -29,6 +30,7 @@ fn main() {
         "push" => push(&args[2]),
         "pull" => pull(&args[2]),
         "login" => init_login(&args[2]),
+        "init" => init(),
         _ => {
                 print_usage(&args[0])
         }

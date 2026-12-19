@@ -2,25 +2,37 @@ use crate::structures::CLiLogin;
 use keyring::Entry;
 use reqwest::{StatusCode, blocking::Client};
 use std::io::{self, Write};
-// also check the auth token
-const BASE_DOMAIN: &str = "http://127.0.0.1:8000/v1/cli_functions/";
+use crate::init::get_base_domain;
+use moor::get_config_path;
+use url::{Url};
+
 
 pub fn init_login(user_name: &str) {
-    if let Err(e) = save_cread(user_name.trim()) {
-        println!("Error: {}", e);
-        return;
-    }
+    // checking the base domain
+    let base_domain= match get_base_domain(&get_config_path()) {
+        Ok(v)=>v.basedomain,
+        Err(_)=>{
+            println!("Please setup using 'moor init'");
+            return;
+        }   
+    };
+    let _base_domain= Url::parse(&base_domain).unwrap().join("/v1/cli_functions/").unwrap();
+    println!("{}",_base_domain);
+    // if let Err(e) = save_cread(user_name.trim(),&base_domain) {
+    //     println!("Error: {}", e);
+    //     return;
+    // }
     println!("Credential Saved")
 }
 
-fn check_cread(user_name: &str, token: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn check_cread(user_name: &str, token: &str,base_domain:&str) -> Result<(), Box<dyn std::error::Error>> {
     let payload = CLiLogin {
         username: user_name.to_string(),
         token: token.to_string(),
     };
     // checking a cread from server
     let resp = Client::new()
-        .post(format!("{BASE_DOMAIN}login/"))
+        .post(format!("{base_domain}login/"))
         .json(&payload)
         .send()?;
 
@@ -37,12 +49,12 @@ fn check_cread(user_name: &str, token: &str) -> Result<(), Box<dyn std::error::E
     }
 }
 
-fn save_cread(user_name: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn save_cread(user_name: &str,base_domain:&str) -> Result<(), Box<dyn std::error::Error>> {
     let mut token = String::new();
     print!("Enter Password: ");
     io::stdout().flush()?;
     io::stdin().read_line(&mut token)?;
-    check_cread(user_name, &token)?;
+    check_cread(user_name, &token,base_domain)?;
     let entry = Entry::new("Moorage", "Etheric_Sea")?;
     entry.set_password(&token)?;
     Ok(())

@@ -6,7 +6,6 @@ URL prefix: /logic/views/create/<basename>/
 from rest_framework.response import Response
 from accounts.common import BaseClass,BaseAdminClass
 from repo.models import Repository,Tag
-# from .serializer import RepositorySerializer
 from logic.tasks import delete_tag,delete_repo,delete_user
 from accounts.models import User
 from django.conf import settings

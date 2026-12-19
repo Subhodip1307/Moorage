@@ -1,9 +1,11 @@
 use keyring::Entry;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
-use std::fs;
-use std::path::PathBuf;
+use std::{fs};
 use std::sync::Arc;
 use std::time::Duration;
+use std::{env};
+use std::path::{PathBuf};
+
 
 pub type Ac = reqwest::blocking::Client;
 
@@ -74,3 +76,12 @@ pub fn get_docker_path() -> Result<String, Box<dyn std::error::Error>> {
     // TODO: implement Fallback
     Err(String::from_utf8_lossy(&out.stderr).into())
 }
+
+
+pub fn get_config_path()->PathBuf{
+    match env::var("XDG_CONFIG_HOME"){
+        Ok(v)=>PathBuf::from(v).join("moor").join("conf.toml"),
+        Err(_)=>PathBuf::from("~/.config/moor").join("conf.toml"),
+    }
+}
+
